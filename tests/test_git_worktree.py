@@ -19,11 +19,25 @@ def git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def just(cwd: Path, *args: str, lanes: str | None = None) -> subprocess.CompletedProcess[str]:
-    """Run a recipe with `WORKTREE_LANES` set to `lanes`, or unset whatever the caller's is."""
-    env = {k: v for k, v in os.environ.items() if k != "WORKTREE_LANES"}
+def just(
+    cwd: Path,
+    *args: str,
+    lanes: str | None = None,
+    check: str | None = None,
+    extra: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a recipe with `WORKTREE_LANES` and `WORKTREE_LAND_CHECK` set to `lanes` and `check`.
+
+    Either left as None is unset, whatever the caller's is; `extra` overrides the rest.
+    """
+    env = {
+        k: v for k, v in os.environ.items() if k not in {"WORKTREE_LANES", "WORKTREE_LAND_CHECK"}
+    }
     if lanes is not None:
         env["WORKTREE_LANES"] = lanes
+    if check is not None:
+        env["WORKTREE_LAND_CHECK"] = check
+    env.update(extra or {})
     return subprocess.run(
         [str(JUST), "--justfile", str(MODULE), *args],
         cwd=cwd,
@@ -168,3 +182,63 @@ class TestWorktreeLand:
         assert not worktree.exists()
         assert (main / ".lanes" / ".gitignore").exists()
         assert (main / ".lanes" / "notes").exists()
+
+
+class TestWorktreeLandCheck:
+    def test_runs_the_check_in_the_lane_even_over_nothing(self, main: Path, tmp_path: Path) -> None:
+        worktree = lane(main)
+        ran = tmp_path / "ran"
+        result = just(main, "worktree-land", "lane", check=f"pwd > {ran}")
+        assert result.returncode == 0, result.stderr
+        assert landed(main, worktree)
+        assert ran.read_text().strip() == str(worktree)
+
+    def test_an_empty_check_lands_as_without_one(self, main: Path) -> None:
+        worktree = lane(main)
+        result = just(main, "worktree-land", "lane", check="")
+        assert result.returncode == 0, result.stderr
+        assert landed(main, worktree)
+
+    def test_a_failed_check_leaves_the_lane_rebased_and_the_trunk_unmoved(self, main: Path) -> None:
+        worktree = lane(main)
+        git(main, "commit", "-q", "--allow-empty", "-m", "elsewhere")
+        trunk = git(main, "rev-parse", "main")
+        result = just(main, "worktree-land", "lane", check="false")
+        assert result.returncode == 1
+        assert "the check failed: false" in result.stderr
+        assert git(main, "rev-parse", "main") == trunk
+        assert worktree.is_dir()
+        assert git(worktree, "branch", "--show-current") == "lane"
+        assert git(worktree, "rev-parse", "HEAD~1") == trunk
+
+    def test_a_check_leaving_tracked_files_dirty_fails(self, main: Path) -> None:
+        worktree = lane(main)
+        (worktree / "file").write_text("committed\n")
+        git(worktree, "add", "file")
+        git(worktree, "commit", "-q", "-m", "file")
+        trunk = git(main, "rev-parse", "main")
+        result = just(main, "worktree-land", "lane", check="echo changed > file")
+        assert result.returncode == 1
+        assert "the check left uncommitted work" in result.stderr
+        assert "echo changed > file" in result.stderr
+        assert git(main, "rev-parse", "main") == trunk
+        assert worktree.is_dir()
+
+    def test_the_check_runs_outside_the_main_checkout_environment(
+        self, main: Path, tmp_path: Path
+    ) -> None:
+        worktree = lane(main)
+        seen = tmp_path / "seen"
+        path = os.pathsep.join([str(main / ".venv" / "bin"), str(main), os.environ["PATH"]])
+        result = just(
+            main,
+            "worktree-land",
+            "lane",
+            check=f'printf "%s\\n" "${{VIRTUAL_ENV-unset}}" "$PATH" > {seen}',
+            extra={"VIRTUAL_ENV": str(main / ".venv"), "PATH": path},
+        )
+        assert result.returncode == 0, result.stderr
+        assert landed(main, worktree)
+        virtual_env, lane_path = seen.read_text().splitlines()
+        assert virtual_env == "unset"
+        assert lane_path == os.environ["PATH"]

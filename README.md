@@ -77,6 +77,14 @@ the first lane writes `.lanes/.gitignore` holding `*`, so the directory ignores 
 and `worktree-land` removes the directory with the last lane.
 Unset or `beside` keeps the lane beside the checkout; any other value is refused.
 
+`worktree-land` rebases the lane onto the default branch, then fast-forwards the default branch to the lane.
+Set `WORKTREE_LAND_CHECK` to a command, such as `just test`, to check the rebased lane in between:
+it runs in the lane by `bash -c`, after every rebase, with `VIRTUAL_ENV` unset
+and every `PATH` entry under the main checkout removed, so the lane uses its own environment.
+A check that fails, or leaves uncommitted work behind, stops the landing:
+the default branch stays where it was and the lane stays rebased, to be fixed there before landing again.
+Unset or empty, the lane lands unchecked.
+
 | Recipe | Description |
 |--------|-------------|
 | `just git fetch` | Fetch all remotes and tags |

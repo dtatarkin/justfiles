@@ -110,6 +110,15 @@ worktree-prepare *paths:
 # mid-rebase and the default branch unmoved. Resolve it in the worktree, finish
 # the rebase, and run the recipe again.
 #
+# A rebase can break what passed before it, so the caller may name a check in
+# `WORKTREE_LAND_CHECK`: after every rebase, even one over nothing, the recipe
+# runs it in the worktree by `bash -c`, before the fast-forward. It runs in the
+# worktree's own environment, not the main checkout's: `VIRTUAL_ENV` is unset and
+# every `PATH` entry under the main checkout is dropped. A check that fails, or
+# leaves what the removal would discard, stops the recipe with the default branch
+# unmoved and the worktree rebased and kept; fix it there and run the recipe
+# again. Unset or empty, nothing runs between the rebase and the fast-forward.
+#
 # `git worktree remove` refuses a worktree with initialised submodules, and the
 # `--force` that gets past it also discards what only that worktree holds. So
 # the recipe first refuses uncommitted work and submodule commits no remote has;
@@ -160,18 +169,38 @@ worktree-land branch:
         echo "worktree-land: no linked worktree has $branch checked out; mid-rebase it shows as detached, so finish the rebase there first" >&2
         exit 1
     fi
-    at_risk=$(
+    at_risk() {
         git -C "$worktree" status --porcelain --ignore-submodules=all
         git -C "$worktree" submodule foreach --quiet --recursive \
             'if [ -n "$(git status --porcelain; git rev-list --max-count=1 HEAD --branches --not --remotes)" ]; then echo "$displaypath"; fi'
-    )
-    if [[ -n $at_risk ]]; then
-        printf 'worktree-land: %s holds uncommitted work or unpushed submodule commits:\n%s\n' "$worktree" "$at_risk" >&2
+    }
+    risk=$(at_risk)
+    if [[ -n $risk ]]; then
+        printf 'worktree-land: %s holds uncommitted work or unpushed submodule commits:\n%s\n' "$worktree" "$risk" >&2
         exit 1
     fi
     if ! git -C "$worktree" rebase "$default"; then
         echo "worktree-land: the rebase stopped: $default has not moved and $worktree is left mid-rebase; resolve it there, then rerun" >&2
         exit 1
+    fi
+    check=${WORKTREE_LAND_CHECK:-}
+    if [[ -n $check ]]; then
+        IFS=: read -ra entries <<<"$PATH"
+        kept=()
+        for entry in "${entries[@]}"; do
+            [[ $entry == "$main" || $entry == "$main"/* ]] || kept+=("$entry")
+        done
+        lane_path=$(IFS=:; echo "${kept[*]}")
+        if ! (cd "$worktree" && env -u VIRTUAL_ENV PATH="$lane_path" bash -c "$check"); then
+            printf 'worktree-land: the check failed: %s\n%s has not moved and %s is rebased onto it; fix it there, then rerun\n' "$check" "$default" "$worktree" >&2
+            exit 1
+        fi
+        risk=$(at_risk)
+        if [[ -n $risk ]]; then
+            printf 'worktree-land: the check left uncommitted work or unpushed submodule commits: %s\n%s\n%s has not moved and %s is rebased onto it; commit or clean it there, then rerun\n' \
+                "$check" "$risk" "$default" "$worktree" >&2
+            exit 1
+        fi
     fi
     landed=$(git log --reverse --format='%h %s' "$default..$branch")
     git merge --quiet --ff-only "$branch"
