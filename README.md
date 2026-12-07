@@ -71,6 +71,12 @@ git submodule update --remote justfiles
 
 ### Git (`git.just`)
 
+`worktree-add` puts each worktree in a lane directory beside the checkout, `../<repo>.lanes/<name>`.
+Set `WORKTREE_LANES=inside` to put it inside the checkout instead, at `.lanes/<name>`:
+the first lane writes `.lanes/.gitignore` holding `*`, so the directory ignores itself,
+and `worktree-land` removes the directory with the last lane.
+Unset or `beside` keeps the lane beside the checkout; any other value is refused.
+
 | Recipe | Description |
 |--------|-------------|
 | `just git fetch` | Fetch all remotes and tags |
@@ -80,7 +86,7 @@ git submodule update --remote justfiles
 | `just git remote-branch` | Show the remote tracking branch |
 | `just git remote-name` | Show the remote name for the current branch |
 | `just git remote-url` | Show the remote URL for the current branch |
-| `just git worktree-add` | Add a new git worktree for the given commit-ish, with its submodules initialised |
+| `just git worktree-add` | Add a git worktree for the given commit-ish in the lane directory, with its submodules initialised |
 | `just git worktree-prepare` | Link a worktree's uv workspace siblings, and the paths named, to its main checkout's |
 | `just git worktree-land` | Land a worktree's branch on the default branch by rebase and fast-forward, then delete the branch and worktree |
 | `just git worktree-list` | List all git worktrees |

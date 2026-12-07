@@ -49,8 +49,17 @@ pull *args:
 # after it, holding every worktree an agent works in, so a listing of the parent
 # says which project a worktree belongs to and that it is a lane. A new worktree
 # starts with every submodule empty, and whatever it builds or lints may need them.
+#
+# `WORKTREE_LANES=inside` puts the lane directory inside the checkout instead,
+# at `.lanes/<name>`, for a tool that may only work within the checkout's
+# folder. The first such lane writes `.lanes/.gitignore` holding `*`, so the
+# directory ignores itself and the repository need not; the leading dot keeps
+# test collectors and ignore-aware searches out of it. Unset or `beside` keeps
+# the lane beside the checkout, and any other value is refused. It is an
+# environment variable rather than a `just` one because a `--set` override
+# stops at the first nested `just` call.
 
-[doc("Add a git worktree for the given commit-ish at ../<repo>.lanes/<name>, with its submodules initialised")]
+[doc("Add a git worktree for the given commit-ish at ../<repo>.lanes/<name>, or at .lanes/<name> with WORKTREE_LANES=inside, with its submodules initialised")]
 [no-cd]
 [positional-arguments]
 worktree-add name commit-ish *options:
@@ -58,8 +67,28 @@ worktree-add name commit-ish *options:
     set -euo pipefail
     name=$1; commit_ish=$2; shift 2
     top=$(git rev-parse --show-toplevel)
-    path="$(dirname "$top")/$(basename "$top").lanes/$name"
-    git worktree add "$@" "$path" "$commit_ish"
+    case ${WORKTREE_LANES:-beside} in
+        beside) lanes="$(dirname "$top")/$(basename "$top").lanes" ;;
+        inside) lanes="$top/.lanes" ;;
+        *)
+            echo "worktree-add: WORKTREE_LANES is '$WORKTREE_LANES'; set it to inside or beside, or unset it" >&2
+            exit 1
+            ;;
+    esac
+    path="$lanes/$name"
+    made_ignore=
+    if [[ $lanes == "$top/.lanes" && ! -e $lanes/.gitignore ]]; then
+        mkdir -p "$lanes"
+        echo '*' >"$lanes/.gitignore"
+        made_ignore=1
+    fi
+    if ! git worktree add "$@" "$path" "$commit_ish"; then
+        if [[ -n $made_ignore ]]; then
+            rm "$lanes/.gitignore"
+            rmdir "$lanes" 2>/dev/null || true
+        fi
+        exit 1
+    fi
     git -C "$path" submodule update --init --recursive
 
 # Run from inside the worktree, whoever made it. A fresh worktree may lack the
@@ -98,7 +127,9 @@ worktree-prepare *paths:
 # recipe refuses, naming each remote's HEAD.
 #
 # The worktree's parent, the lane directory `worktree-add` made, goes with the
-# last worktree in it; a parent holding anything else is left alone.
+# last worktree in it; a parent holding anything else is left alone. Inside the
+# checkout that directory, `.lanes/`, also holds the `.gitignore` it ignores
+# itself with, which goes with it.
 
 [doc("Land a worktree's branch on the default branch by rebase and fast-forward, then delete the branch and worktree")]
 [no-cd]
@@ -147,7 +178,11 @@ worktree-land branch:
     printf 'Landed on %s:\n%s\n' "$default" "$landed"
     git worktree remove --force "$worktree"
     git branch --quiet --delete "$branch"
-    rmdir "$(dirname "$worktree")" 2>/dev/null || true
+    parent=$(dirname "$worktree")
+    if [[ $parent == "$main/.lanes" && $(ls -A "$parent") == .gitignore && $(<"$parent/.gitignore") == '*' ]]; then
+        rm "$parent/.gitignore"
+    fi
+    rmdir "$parent" 2>/dev/null || true
 
 [doc("List all git worktrees")]
 [no-cd]
