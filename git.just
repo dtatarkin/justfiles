@@ -49,6 +49,8 @@ pull *args:
 # after it, holding every worktree an agent works in, so a listing of the parent
 # says which project a worktree belongs to and that it is a lane. A new worktree
 # starts with every submodule empty, and whatever it builds or lints may need them.
+# A worktree whose submodules cannot be initialised is removed again, with the
+# branch the call created for it, so the same call can be retried.
 #
 # `WORKTREE_LANES=inside` puts the lane directory inside the checkout instead,
 # at `.lanes/<name>`, for a tool that may only work within the checkout's
@@ -82,6 +84,7 @@ worktree-add name commit-ish *options:
         echo '*' >"$lanes/.gitignore"
         made_ignore=1
     fi
+    branches=$(git for-each-ref --format='%(refname)' refs/heads)
     if ! git worktree add "$@" "$path" "$commit_ish"; then
         if [[ -n $made_ignore ]]; then
             rm "$lanes/.gitignore"
@@ -89,7 +92,19 @@ worktree-add name commit-ish *options:
         fi
         exit 1
     fi
-    git -C "$path" submodule update --init --recursive
+    if ! git -C "$path" submodule update --init --recursive; then
+        branch=$(git -C "$path" symbolic-ref -q HEAD || true)
+        git worktree remove --force "$path"
+        if [[ -n $branch && $'\n'$branches$'\n' != *$'\n'$branch$'\n'* ]]; then
+            git update-ref -d "$branch"
+        fi
+        if [[ -n $made_ignore ]]; then
+            rm "$lanes/.gitignore"
+        fi
+        rmdir "$lanes" 2>/dev/null || true
+        echo "worktree-add: submodule init failed; removed the worktree at $path" >&2
+        exit 1
+    fi
 
 # Run from inside the worktree, whoever made it. A fresh worktree may lack the
 # file that loads this module, so the first run names a justfile that loads it,

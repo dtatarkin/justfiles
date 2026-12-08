@@ -76,6 +76,7 @@ Set `WORKTREE_LANES=inside` to put it inside the checkout instead, at `.lanes/<n
 the first lane writes `.lanes/.gitignore` holding `*`, so the directory ignores itself,
 and `worktree-land` removes the directory with the last lane.
 Unset or `beside` keeps the lane beside the checkout; any other value is refused.
+A worktree whose submodules cannot be initialised is removed again, with the branch the call created.
 
 `worktree-land` rebases the lane onto the default branch, then fast-forwards the default branch to the lane.
 Set `WORKTREE_LAND_CHECK` to a command, such as `just test`, to check the rebased lane in between:

@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -73,6 +74,17 @@ def lane(main: Path, name: str = "lane", lanes: str | None = None) -> Path:
     return worktree
 
 
+def unreachable_submodule(main: Path, tmp_path: Path) -> None:
+    """Commit a submodule to `main` whose URL no longer answers a new worktree's init."""
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "commit", "-q", "--allow-empty", "-m", "init")
+    git(main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sub")
+    git(main, "commit", "-q", "-m", "submodule")
+    shutil.rmtree(source)
+
+
 def landed(main: Path, worktree: Path) -> bool:
     return git(main, "log", "-1", "--format=%s", "main") == "work" and not worktree.exists()
 
@@ -113,6 +125,40 @@ class TestWorktreeAdd:
         result = just(main, "worktree-add", "lane", "no-such-commit", lanes="inside")
         assert result.returncode == 1
         assert not (main / ".lanes").exists()
+
+    @pytest.mark.parametrize("lanes", ["beside", "inside"])
+    def test_a_failed_submodule_init_leaves_nothing_behind(
+        self, main: Path, tmp_path: Path, lanes: str
+    ) -> None:
+        unreachable_submodule(main, tmp_path)
+        result = just(main, "worktree-add", "lane", "main", "-b", "lane", lanes=lanes)
+        assert result.returncode == 1
+        assert "worktree-add: submodule init failed" in result.stderr
+        assert not (main / ".lanes").exists()
+        assert not (main.parent / "repo.lanes").exists()
+        assert git(main, "branch", "--list", "lane") == ""
+        assert "lane" not in git(main, "worktree", "list")
+
+    def test_a_failed_submodule_init_keeps_a_branch_it_did_not_create(
+        self, main: Path, tmp_path: Path
+    ) -> None:
+        unreachable_submodule(main, tmp_path)
+        git(main, "branch", "-f", "other", "main")
+        result = just(main, "worktree-add", "lane", "other")
+        assert result.returncode == 1
+        assert not (main.parent / "repo.lanes").exists()
+        assert git(main, "branch", "--list", "other") != ""
+
+    def test_a_failed_submodule_init_leaves_the_other_lanes(
+        self, main: Path, tmp_path: Path
+    ) -> None:
+        first = lane(main, "first", lanes="inside")
+        unreachable_submodule(main, tmp_path)
+        result = just(main, "worktree-add", "lane", "main", "-b", "lane", lanes="inside")
+        assert result.returncode == 1
+        assert first.is_dir()
+        assert (main / ".lanes" / ".gitignore").exists()
+        assert not (main / ".lanes" / "lane").exists()
 
 
 class TestWorktreeLand:
