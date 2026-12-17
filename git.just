@@ -151,9 +151,13 @@ worktree-prepare *paths:
 # recipe refuses, naming each remote's HEAD.
 #
 # The worktree's parent, the lane directory `worktree-add` made, goes with the
-# last worktree in it; a parent holding anything else is left alone. Inside the
-# checkout that directory, `.lanes/`, also holds the `.gitignore` it ignores
-# itself with, which goes with it.
+# last worktree in it. A preparation may have linked siblings of the main
+# checkout beside the lanes, which every lane reads while one remains; a
+# worktree is a directory, so once nothing but symbolic links is left no lane
+# reads them, and they go too, their targets untouched. A lane directory
+# holding anything else keeps everything. Inside the checkout that directory,
+# `.lanes/`, also holds the `.gitignore` it ignores itself with, which goes
+# with it.
 
 [doc("Land a worktree's branch on the default branch by rebase and fast-forward, then delete the branch and worktree")]
 [no-cd]
@@ -223,8 +227,20 @@ worktree-land branch:
     git worktree remove --force "$worktree"
     git branch --quiet --delete "$branch"
     parent=$(dirname "$worktree")
-    if [[ $parent == "$main/.lanes" && $(ls -A "$parent") == .gitignore && $(<"$parent/.gitignore") == '*' ]]; then
-        rm "$parent/.gitignore"
+    if [[ $parent == "$main/.lanes" || $parent == "$(dirname "$main")/$(basename "$main").lanes" ]]; then
+        shopt -s nullglob dotglob
+        leftovers=()
+        for entry in "$parent"/*; do
+            if [[ -L $entry || ($entry == "$main/.lanes/.gitignore" && $(<"$entry") == '*') ]]; then
+                leftovers+=("$entry")
+            else
+                leftovers=()
+                break
+            fi
+        done
+        if ((${#leftovers[@]})); then
+            rm -f -- "${leftovers[@]}"
+        fi
     fi
     rmdir "$parent" 2>/dev/null || true
 

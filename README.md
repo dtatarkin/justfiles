@@ -75,6 +75,9 @@ git submodule update --remote justfiles
 Set `WORKTREE_LANES=inside` to put it inside the checkout instead, at `.lanes/<name>`:
 the first lane writes `.lanes/.gitignore` holding `*`, so the directory ignores itself,
 and `worktree-land` removes the directory with the last lane.
+Either way the last lane's landing also removes the symbolic links left in the lane directory,
+such as a preparation's links to the checkout's siblings, but never what they point at;
+a lane directory holding anything else is left as it is.
 Unset or `beside` keeps the lane beside the checkout; any other value is refused.
 A worktree whose submodules cannot be initialised is removed again, with the branch the call created.
 

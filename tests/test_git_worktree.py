@@ -229,6 +229,49 @@ class TestWorktreeLand:
         assert (main / ".lanes" / ".gitignore").exists()
         assert (main / ".lanes" / "notes").exists()
 
+    @pytest.mark.parametrize("lanes", ["beside", "inside"])
+    def test_the_last_lane_takes_the_links_beside_it(
+        self, main: Path, tmp_path: Path, lanes: str
+    ) -> None:
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        (sibling / "kept").write_text("kept\n")
+        worktree = lane(main, lanes=lanes)
+        (worktree.parent / "sibling").symlink_to(sibling)
+        result = just(main, "worktree-land", "lane")
+        assert result.returncode == 0, result.stderr
+        assert landed(main, worktree)
+        assert not worktree.parent.exists()
+        assert (sibling / "kept").read_text() == "kept\n"
+
+    def test_a_lane_leaves_the_links_to_the_others(self, main: Path, tmp_path: Path) -> None:
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        worktree = lane(main)
+        other = lane(main, "second")
+        link = worktree.parent / "sibling"
+        link.symlink_to(sibling)
+        result = just(main, "worktree-land", "lane")
+        assert result.returncode == 0, result.stderr
+        assert not worktree.exists()
+        assert other.is_dir()
+        assert link.is_symlink()
+
+    def test_a_lane_directory_holding_a_file_keeps_its_links(
+        self, main: Path, tmp_path: Path
+    ) -> None:
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        worktree = lane(main)
+        link = worktree.parent / "sibling"
+        link.symlink_to(sibling)
+        (worktree.parent / "notes").write_text("mine\n")
+        result = just(main, "worktree-land", "lane")
+        assert result.returncode == 0, result.stderr
+        assert not worktree.exists()
+        assert link.is_symlink()
+        assert (worktree.parent / "notes").read_text() == "mine\n"
+
 
 class TestWorktreeLandCheck:
     def test_runs_the_check_in_the_lane_even_over_nothing(self, main: Path, tmp_path: Path) -> None:
