@@ -6,3 +6,7 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .venv/
+# lychee's pre-commit hook installs itself here on a commit from a submodule or
+# a linked worktree: git hands it GIT_DIR, so its install root resolves to the
+# committing repository instead of its own checkout.
+/.cargo/
